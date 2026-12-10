@@ -180,9 +180,17 @@ function serveBox(x){return '<label style="display:inline-flex;align-items:cente
 function bellLabel(){return !bellOn?'🔕 來單音效：關':bellCtx?.state==='running'?'🔔 來單音效：開':'🔔 點此啟用音效'}
 function chime(){
  if(bellCtx?.state!=='running'){toast('有新訂單，請點選來單音效啟用聲音');return}
- [880,1175,1568,880,1175,1568].forEach((hz,i)=>{
- const a=bellCtx,o=a.createOscillator(),g=a.createGain(),t=a.currentTime+.03+i*.32;
- o.type='triangle';o.frequency.value=hz;g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.96,t+.015);g.gain.setValueAtTime(.96,t+.21);g.gain.linearRampToValueAtTime(0,t+.29);o.connect(g);g.connect(a.destination);o.start(t);o.stop(t+.3);
+ const a=bellCtx,start=a.currentTime+.025;
+ [[523.25,0],[659.25,.24],[784,.48],[1046.5,.84]].forEach(([hz,offset],i)=>{
+ const t=start+offset,d=i===3?1.08:.65;
+ [[1,.73,1],[2,.135,.55],[3,.045,.32]].forEach(([ratio,level,decay])=>{
+ const o=a.createOscillator(),g=a.createGain(),end=t+d*decay;
+ o.type='sine';o.frequency.value=hz*ratio;
+ g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(level,t+.012);
+ g.gain.exponentialRampToValueAtTime(level*.38,t+d*decay*.29);
+ g.gain.exponentialRampToValueAtTime(.0001,end);
+ o.connect(g);g.connect(a.destination);o.start(t);o.stop(end+.01);
+ });
  });
 }
 function scanBell(rows,initial=false){
