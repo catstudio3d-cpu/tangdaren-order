@@ -674,7 +674,25 @@ load();setInterval(refresh,2500);setInterval(updateDiningTimers,15000);
 p.querySelector('#cp-auto')?.addEventListener('change',e=>{if(e.target.checked&&!['/kitchen','/cashier','/preorders'].includes(path)){e.target.checked=false;message('請在廚房出餐或前台結帳頁啟用');return;}if(e.target.checked&&mode()==='system'){e.target.checked=false;pref.auto=false;save();toast('系統列印／AirPrint 需手動確認，不能啟用自動列印。');return;}if(e.target.checked&&!ready()){e.target.checked=false;message('請先到左側「列印設定」連接印表機。');toast('請先到「列印設定」連接印表機，再啟用自動列印。');return;}if(e.target.checked&&!confirm('啟用後會列印此工作台尚未處理的待列印工作（包含較早的待印單）。請確認只在一台裝置啟用。')){e.target.checked=false;return;}pref.auto=e.target.checked;save();poll()});
    for(const [id,key,def] of [['cp-narrow','narrow',false],['cp-cut','cut',true]]){const b=p.querySelector('#'+id);if(b){b.checked=pref[key]??def;b.onchange=()=>{pref[key]=b.checked;save()}}}p.querySelector('#cp-history')?.addEventListener('click',history);
   }
-  if(settingsPage&&state.role==='admin'&&!p.querySelector('#cp-content')){
+  if(settingsPage&&state.role==='admin'&&!p.querySelector('#store-print')){
+ const panel=document.createElement('section');panel.id='store-print';
+ panel.innerHTML='<h3>全店列印設定</h3><div class="actions"><label><input type="checkbox" name="enabled" disabled> 全店自動列印</label><label><input type="checkbox" name="cashier_copy" disabled> 前台加印廚房單</label><button type="button" class="btn secondary" disabled>清除列印佇列</button></div><p>前台加印使用結帳單印表機。關閉全店自動列印後，新單不排入佇列，原有待印單會在重新開啟後續印。</p><p role="status">讀取中…</p>';
+ p.prepend(panel);
+ const inputs=Array.from(panel.querySelectorAll('input')),clear=panel.querySelector('button'),note=panel.querySelector('[role=status]');
+ const lock=x=>[...inputs,clear].forEach(el=>el.disabled=x);
+ async function sync(body){
+ lock(true);
+ try{const r=await call('/api/print/settings',body);
+ if(!inputs.every(el=>typeof r[el.name]==='boolean'))throw Error('無法讀取全店設定');
+ inputs.forEach(el=>el.checked=r[el.name]);note.textContent=body?'已儲存全店設定':'';lock(false);
+ }catch(e){note.textContent=e.message+'，請重新整理確認設定。'}
+ }
+ inputs.forEach(el=>el.onchange=()=>sync({[el.name]:el.checked}));
+ clear.onclick=async()=>{if(!window.confirm('確定清除全店待印工作？不影響訂單、已印或傳送中的單據。'))return;
+ lock(true);try{const r=await call('/api/print/clear',{confirm:true});note.textContent='已清除 '+r.cleared+' 筆待印工作。'}catch(e){note.textContent=e.message}finally{lock(false)}};
+ sync();
+ }
+ if(settingsPage&&state.role==='admin'&&!p.querySelector('#cp-content')){
  const box=document.createElement('label');box.innerHTML='本機自動列印內容 <select id="cp-content"><option value="auto">依工作台</option><option value="all">廚房單與結帳單</option><option value="kitchen">僅廚房單</option><option value="receipt">僅結帳單</option></select>';
  const sel=box.querySelector('select');sel.value=pref.printMode||'auto';sel.onchange=()=>{pref.printMode=sel.value;save();poll()};p.appendChild(box);
  }
