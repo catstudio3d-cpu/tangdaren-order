@@ -313,18 +313,35 @@ load();setInterval(refresh,2500);setInterval(updateDiningTimers,15000);
  const stamp=v=>v?new Date(v).toLocaleString('zh-TW',{timeZone:'Asia/Taipei',hour12:false}):'';
  function lines(job){const b=job.bill||{},paid=job.kind==='receipt'&&b.status==='paid',receipt=job.kind==='receipt',rows=job.lines||[];
   const out=['湯達人',receipt?(paid?'結帳清單（非統一發票）':'消費明細（尚未結帳）'):'廚房點餐單'];
-  if(String(job.id).startsWith('reprint:')||job.reprint)out.push('＊＊ 重印 ＊＊');
-  if(b.takeout_number)out.push('外帶取餐號碼：'+b.takeout_number);else if(b.pickup_code)out.push('取餐碼：'+b.pickup_code,'取餐日期：'+b.pickup_date,(b.preorder_channel==='web'?'網路':'電話')+'預購');else out.push('第 '+b.table_no+' 桌');out.push('帳單：'+b.id,'時間：'+stamp(job.created_at),'------------------------------');let total=0;
+  if(Number(b.serial)>0)out.push('取餐號碼 '+String(b.serial).padStart(4,'0'));
+  if(b.takeout_number)out.push('外帶取餐號碼：'+b.takeout_number);else if(b.pickup_code)out.push('取餐碼：'+b.pickup_code,'取餐日期：'+b.pickup_date,(b.preorder_channel==='web'?'網路':'電話')+'預購');else out.push('第 '+b.table_no+' 桌');if(String(job.id).startsWith('reprint:')||job.reprint)out.push('＊＊ 重印 ＊＊');out.push('帳單：'+b.id,'時間：'+stamp(job.created_at),'------------------------------');let total=0;
   for(const l of rows){out.push(l.name+' × '+l.qty);if(receipt)out.push('NT$'+l.price+' × '+l.qty+' = NT$'+l.price*l.qty);if(l.note)out.push('備註：'+l.note);out.push('');total+=l.price*l.qty;}
   out.push('------------------------------','本單合計 NT$'+total);
   if(paid)out.push('付款：'+b.payment,'實收 NT$'+b.received,'找零 NT$'+(b.received-total),'結帳：'+stamp(b.paid_at));
   else if(receipt)out.push('尚未收款，請至櫃檯結帳');
   out.push('系統開發：Winnie NO.17');return out;
  }
- function markup(job){return '<div class="cp-paper">'+lines(job).map((l,i)=>'<div'+(i<3?' class="cp-heading"':'')+'>'+escape(l||'\u00a0')+'</div>').join('')+'</div>';}
- function bands(job,width=576){const result=[],rows=[],c=document.createElement('canvas'),ctx=c.getContext('2d');ctx.font=(width===576?28:25)+'px sans-serif';
-  for(const raw of lines(job)){let row='';for(const char of raw){if(ctx.measureText(row+char).width>width-24&&row){rows.push(row);row=char;}else row+=char;}rows.push(row);}
-  for(let start=0;start<rows.length;start+=12){const n=Math.min(12,rows.length-start),height=n*40+12;c.width=width;c.height=height;ctx.fillStyle='#fff';ctx.fillRect(0,0,width,height);ctx.fillStyle='#000';ctx.font=(width===576?28:25)+'px sans-serif';for(let j=0;j<n;j++)ctx.fillText(rows[start+j],12,34+j*40);
+ function markup(job){return '<div class="cp-paper">'+lines(job).map((l,i)=>'<div'+(i===2?' class="cp-heading cp-ticket"':i<2?' class="cp-heading"':'')+'>'+escape(l||'\u00a0')+'</div>').join('')+'</div>';}
+ function bands(job,width=576){const result=[],rows=[],c=document.createElement('canvas'),ctx=c.getContext('2d');const normal=width===576?28:25;
+  lines(job).forEach((raw,index)=>{
+   const ticket=index===2,size=ticket?(width===576?46:36):normal;
+   const font=(ticket?'bold ':'')+size+'px sans-serif',height=ticket?size+18:40;
+   ctx.font=font;
+   let row='';
+   for(const char of raw){
+    if(row&&ctx.measureText(row+char).width>width-24){rows.push({text:row,font,height,size,ticket});row=char;}
+    else row+=char;
+   }
+   rows.push({text:row,font,height,size,ticket});
+  });
+  for(let start=0;start<rows.length;start+=12){
+   const batch=rows.slice(start,start+12),height=batch.reduce((sum,row)=>sum+row.height,12);
+   c.width=width;c.height=height;ctx.fillStyle='#fff';ctx.fillRect(0,0,width,height);ctx.fillStyle='#000';
+   let y=6;
+   for(const row of batch){
+    ctx.font=row.font;ctx.textAlign=row.ticket?'center':'left';
+    ctx.fillText(row.text,row.ticket?width/2:12,y+row.size);y+=row.height;
+   }
    const pixels=ctx.getImageData(0,0,width,height).data,stride=width/8,data=new Uint8Array(8+stride*height);data.set([29,118,48,0,stride&255,stride>>8,height&255,height>>8]);
    for(let y=0;y<height;y++)for(let x=0;x<width;x++){const p=(y*width+x)*4;if(pixels[p]+pixels[p+1]+pixels[p+2]<384)data[8+y*stride+(x>>3)]|=128>>(x%8);}result.push(data);
   }return result;
@@ -344,7 +361,7 @@ load();setInterval(refresh,2500);setInterval(updateDiningTimers,15000);
  async function call(url,body){const r=await cloudFetch(url,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined});const j=await r.json();if(!r.ok)throw Error(j.error||'列印連線失敗');return j;}
  const originalFetch=cloudFetch;cloudFetch=async function(url,options){const r=await originalFetch(url,options);if(url==='/api/checkout'&&r.ok){try{lastBill=JSON.parse(options.body).billId;sessionStorage.setItem('cloud-last-paid',lastBill);decorate();}catch{}}if(url==='/api/logout'){pref.auto=false;save();document.getElementById('cp-overlay')?.remove();document.body.classList.remove('cp-printing');}return r;};
  function style(){if(document.getElementById('cp-style'))return;const el=document.createElement('style');el.id='cp-style';el.textContent=`
- .cp-controls{padding:16px;margin:0 0 20px;border:1px solid #d9e4dd;border-radius:12px;background:#fff}.cp-controls .actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.cp-controls label{display:flex;align-items:center;gap:6px}.cp-status{font-size:14px;color:#50675b;margin-top:9px}.cp-overlay{position:fixed;inset:0;background:#f7f8f5;z-index:9999;overflow:auto;padding:18px}.cp-top{max-width:800px;margin:0 auto 20px;display:flex;gap:10px;flex-wrap:wrap}.cp-paper{width:72mm;max-width:100%;margin:auto;background:#fff;padding:4mm;color:#000;font:16px/1.5 sans-serif;overflow-wrap:anywhere;white-space:pre-wrap}.cp-heading{font-size:20px;font-weight:bold;text-align:center}.cp-history{max-width:850px;margin:auto;background:white;padding:18px}.cp-history section{padding:12px 0;border-bottom:1px solid #ddd}.cp-history button{margin:5px}
+ .cp-paper .cp-ticket{font-size:24px;font-weight:bold;line-height:1.5;text-align:center}.cp-controls{padding:16px;margin:0 0 20px;border:1px solid #d9e4dd;border-radius:12px;background:#fff}.cp-controls .actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.cp-controls label{display:flex;align-items:center;gap:6px}.cp-status{font-size:14px;color:#50675b;margin-top:9px}.cp-overlay{position:fixed;inset:0;background:#f7f8f5;z-index:9999;overflow:auto;padding:18px}.cp-top{max-width:800px;margin:0 auto 20px;display:flex;gap:10px;flex-wrap:wrap}.cp-paper{width:72mm;max-width:100%;margin:auto;background:#fff;padding:4mm;color:#000;font:16px/1.5 sans-serif;overflow-wrap:anywhere;white-space:pre-wrap}.cp-heading{font-size:20px;font-weight:bold;text-align:center}.cp-history{max-width:850px;margin:auto;background:white;padding:18px}.cp-history section{padding:12px 0;border-bottom:1px solid #ddd}.cp-history button{margin:5px}
  @media print{body.cp-printing{background:#fff!important}body.cp-printing>*:not(#cp-overlay){display:none!important}body.cp-printing #cp-overlay{display:block!important;position:static!important;padding:0!important;overflow:visible!important;background:#fff!important}body.cp-printing .cp-top{display:none!important}body.cp-printing .cp-paper{display:block!important;box-shadow:none!important;width:var(--cp-width,72mm);padding:0!important;margin:0!important;max-width:100%!important}body.cp-printing .cp-paper div{break-inside:avoid}@page{margin:4mm}}
  `;document.head.appendChild(el);}
  function overlay(){document.getElementById('cp-overlay')?.remove();const p=document.createElement('div');p.id='cp-overlay';p.className='cp-overlay';p.setAttribute('role','dialog');p.setAttribute('aria-label','列印預覽');document.body.appendChild(p);return p;}
@@ -590,11 +607,25 @@ load();setInterval(refresh,2500);setInterval(updateDiningTimers,15000);
   }finally{connecting=false;}
  }
  async function send(job){if(!device?.opened)throw Error('請先連接 USB 印表機');const write=async bytes=>{for(let p=0;p<bytes.length;){const chunk=bytes.slice(p,p+4096),r=await device.transferOut(outEndpoint,chunk);if(r.status!=='ok'||!r.bytesWritten)throw Error('USB 傳送中斷，請確認紙本後補印');p+=r.bytesWritten;}};await write(new Uint8Array([27,64]));for(const band of core.bands(job,pref.narrow?384:576))await write(band);await write(new Uint8Array([27,100,4]));if(pref.cut!==false)await write(new Uint8Array([29,86,66,0]));}
- async function poll(){if(busy||connecting||!pref.auto||!allowed()||!ready()||!['/kitchen','/cashier','/printing','/preorders'].includes(path))return;busy=true;try{
+ const queueKinds=()=>state.role!=='admin'||!pref.printMode||pref.printMode==='auto'?[kind()]:pref.printMode==='all'?['kitchen','receipt']:[pref.printMode];
+ async function poll(){if(busy||connecting||!pref.auto||state.printQueueEnabled===false||!allowed()||!ready()||!['/kitchen','/cashier','/printing','/preorders'].includes(path))return;busy=true;try{
   if(pref.ack){await call('/api/print/result',pref.ack);delete pref.ack;save();}
-  const {jobs}=await call('/api/print/jobs?kind='+kind());if(!jobs.length){message('自動列印：等待'+(kind()==='kitchen'?'新訂單':'結帳清單'));return;}
-  let job;try{job=await call('/api/print/claim',{id:jobs[0].id,owner})}catch(e){message(e.message);return;}let ok=false,detail='';try{await sendConfigured(job);ok=true;detail='已送至印表機，請確認紙本';}catch(e){detail=e.message;pref.auto=false;save();}
-  pref.ack={id:job.id,owner,status:ok?'sent':'failed',detail};save();await call('/api/print/result',pref.ack);delete pref.ack;save();message(detail);
+  const pending=[];
+  const queueErrors=[];
+  for(const queueKind of queueKinds()){
+   try{
+    const result=await call('/api/print/jobs?kind='+queueKind);
+    if(result.jobs[0])pending.push(result.jobs[0]);
+   }catch(error){
+    queueErrors.push(queueKind+': '+error.message);
+   }
+  }
+  pending.sort((a,b)=>String(a.created_at).localeCompare(String(b.created_at))||String(a.id).localeCompare(String(b.id)));
+  const queueStatus=queueErrors.length?'列印佇列查詢失敗（'+queueErrors.join('、')+'）':'';
+  if(!pending.length&&queueStatus){message(queueStatus);return;}
+  if(!pending.length){message('自動列印：等待'+(queueKinds().length===2?'廚房單與結帳單':queueKinds()[0]==='kitchen'?'廚房單':'結帳單'));return;}
+  let job;try{job=await call('/api/print/claim',{id:pending[0].id,owner})}catch(e){message(e.message);return;}let ok=false,detail='';try{await sendConfigured(job);ok=true;detail='已送至印表機，請確認紙本';}catch(e){detail=e.message;pref.auto=false;save();}
+  pref.ack={id:job.id,owner,status:ok?'sent':'failed',detail};save();await call('/api/print/result',pref.ack);delete pref.ack;save();message(queueStatus?detail+'。'+queueStatus:detail);
  }catch(e){message('列印連線：'+e.message)}finally{busy=false;}}
  function decorate(){if(!state.role){closePreview();pref.auto=false;save();return;}if(path==='/')return;const main=document.querySelector('.admin-main');if(!main)return;
   const settingsPage=path==='/printing';
@@ -643,7 +674,11 @@ load();setInterval(refresh,2500);setInterval(updateDiningTimers,15000);
 p.querySelector('#cp-auto')?.addEventListener('change',e=>{if(e.target.checked&&!['/kitchen','/cashier','/preorders'].includes(path)){e.target.checked=false;message('請在廚房出餐或前台結帳頁啟用');return;}if(e.target.checked&&mode()==='system'){e.target.checked=false;pref.auto=false;save();toast('系統列印／AirPrint 需手動確認，不能啟用自動列印。');return;}if(e.target.checked&&!ready()){e.target.checked=false;message('請先到左側「列印設定」連接印表機。');toast('請先到「列印設定」連接印表機，再啟用自動列印。');return;}if(e.target.checked&&!confirm('啟用後會列印此工作台尚未處理的待列印工作（包含較早的待印單）。請確認只在一台裝置啟用。')){e.target.checked=false;return;}pref.auto=e.target.checked;save();poll()});
    for(const [id,key,def] of [['cp-narrow','narrow',false],['cp-cut','cut',true]]){const b=p.querySelector('#'+id);if(b){b.checked=pref[key]??def;b.onchange=()=>{pref[key]=b.checked;save()}}}p.querySelector('#cp-history')?.addEventListener('click',history);
   }
-  if(settingsPage){if(windowsPC&&mode()==='windows')ensureWindowsPair();syncPlatformSettings(p);}
+  if(settingsPage&&state.role==='admin'&&!p.querySelector('#cp-content')){
+ const box=document.createElement('label');box.innerHTML='本機自動列印內容 <select id="cp-content"><option value="auto">依工作台</option><option value="all">廚房單與結帳單</option><option value="kitchen">僅廚房單</option><option value="receipt">僅結帳單</option></select>';
+ const sel=box.querySelector('select');sel.value=pref.printMode||'auto';sel.onchange=()=>{pref.printMode=sel.value;save();poll()};p.appendChild(box);
+ }
+ if(settingsPage){if(windowsPC&&mode()==='windows')ensureWindowsPair();syncPlatformSettings(p);}
   const auto=p.querySelector('#cp-auto');if(auto)auto.checked=!!pref.auto;const connectionButton=p.querySelector('#cp-connect');if(connectionButton&&windowsPC){const label=bridgeReady?'Windows USB 已連接':'連接 USB 印表機（Windows）';if(connectionButton.textContent!==label)connectionButton.textContent=label;}const stat=p.querySelector('#cp-status');if(stat&&stat.textContent!==lastMessage)stat.textContent=lastMessage;
   if(settingsPage&&lastBill&&kind()==='receipt'){const slot=p.querySelector('#cp-last');if(!slot.firstChild){const b=document.createElement('button');b.className='btn small secondary';b.textContent='列印最近結帳清單';b.onclick=()=>preview(lastBill,'receipt');slot.appendChild(b)}}
   document.querySelectorAll('[data-pre-print]').forEach(button=>{button.onclick=()=>preview(button.dataset.prePrint,button.dataset.preKind);});
